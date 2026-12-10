@@ -210,6 +210,32 @@ describe('ModelSelect catalog badges', () => {
   })
 })
 
+describe('ModelSelect declared context capacity', () => {
+  /** Three routes: two disclose a capacity, one discloses nothing. */
+  const withCapacity = () => state({
+    groups: [{
+      id: 'deepseek-official',
+      name: 'DeepSeek',
+      models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 260_000 },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1_000_000 },
+        { id: 'deepseek-v4-lite', name: 'DeepSeek-V4-Lite' },
+      ],
+    }],
+  })
+
+  it('renders only the capacity the catalog carries, leaving undisclosed routes name-only', () => {
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+      directory={createSnapshotStore(withCapacity())}
+      load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    expect(screen.getByText('260k')).toBeTruthy()
+    expect(screen.getByText('1M')).toBeTruthy()
+    expect(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Lite' }).textContent).toBe('DeepSeek-V4-Lite')
+  })
+})
+
 describe('ModelSelect reasoning effort', () => {
   it('renders effort names without descriptions and submits the effort as part of the session selection', async () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())

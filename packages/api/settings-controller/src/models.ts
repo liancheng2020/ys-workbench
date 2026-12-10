@@ -44,6 +44,9 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
           ...(model.description === undefined ? {} : { description: model.description }),
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
+          ...(resolved.context?.contextWindow === undefined
+            ? {}
+            : { contextWindow: resolved.context.contextWindow }),
         }
       }))
       return {

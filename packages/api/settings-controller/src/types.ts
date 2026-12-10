@@ -60,6 +60,12 @@ export interface ModelCatalogModel {
   readonly reasoning?: ModelReasoning
   /** Provider-authored label shown beside the name; display data only. */
   readonly badge?: LlmModelBadge
+  /**
+   * Combined request and response context the route declares, in tokens.
+   * Absent when the adapter discloses no capacity, so a selector shows the
+   * figure only where the configuration actually carries one.
+   */
+  readonly contextWindow?: number
 }
 
 /** One provider and its successfully loaded model catalog. */

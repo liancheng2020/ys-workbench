@@ -65,6 +65,20 @@ const EFFORT_PANE: DrilledPane = { kind: 'effort' }
 // disabled give poor results, so the seat offers it only as the model's default.
 const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
 
+/**
+ * Compact token capacity for a model row: 260000 → "260k", 1000000 → "1M".
+ * Rows only show the figure the catalog advertises, so the shorthand is read
+ * beside a name rather than as a labelled field.
+ * @param tokens - declared context window in tokens.
+ * @returns the shortest faithful rendering of that capacity.
+ */
+function formatContextWindow(tokens: number): string {
+  const scaled = (divisor: number): number => Number((tokens / divisor).toFixed(tokens % divisor === 0 ? 0 : 1))
+  if (tokens >= 1_000_000) return `${scaled(1_000_000)}M`
+  if (tokens >= 1_000) return `${scaled(1_000)}k`
+  return String(tokens)
+}
+
 /** One dynamic effort row; undefined means preserve the provider default. */
 interface EffortChoice {
   key: string
@@ -666,6 +680,11 @@ export function ModelSelect(
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
                             </span>
+                            {/* Only the capacities the catalog discloses; a route
+                                that advertises none renders the name alone. */}
+                            {model.contextWindow === undefined ? null : (
+                              <span className={css.modelMeta}>{formatContextWindow(model.contextWindow)}</span>
+                            )}
                             <span className={css.check}>
                               {pending?.provider === group.id && pending.model === model.id
                                 ? <StateDot state="ongoing" />

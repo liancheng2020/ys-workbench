@@ -309,6 +309,15 @@
   white-space: nowrap;
 }
 
+/* Declared capacity, shown beside the name only when the catalog carries one. */
+.modelMeta {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
 .badgedName {
   display: inline-flex;
   align-items: center;
