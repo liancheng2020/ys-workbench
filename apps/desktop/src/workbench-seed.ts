@@ -48,16 +48,10 @@ const HOME_PATCH = `
           supportsDeveloperRole: false
           maxTokensField: max_tokens
           thinkingFormat: qwen
-        models:
-          # 容量写在 name 里会和选择器的容量列重复，这里只留模型代号。
-          - id: w12-qwen-PC3
-            name: Qwen PC3
-            contextWindow: 262144
-            maxTokens: 32768
-          - id: w12-qwen-PC2
-            name: Qwen PC2
-            contextWindow: 8192
-            maxTokens: 3072
+        # 模型清单以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出
+        # 各自的上下文长度、输出上限与模态。这里不写死任何模型，网关增删模型无需改配置；
+        # 网关未声明容量的模型会被跳过，不会按猜测值出现。
+        gatewayCatalog: true
 
 # 内网 WeKnora 知识库 MCP（线上服务 192.168.110.228:8090）。端点只暴露只读工具：
 # 列出知识库 / 语义检索 / 列出文档 / 阅读文档 / Wiki 搜索与阅读。token 见 \$DSH_HOME/.env。
@@ -85,7 +79,9 @@ const HOME_PATCH = `
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
     provider: qwen-intranet
-    model: w12-qwen-PC3
+    # 只定"新会话默认选谁"，不是模型清单：网关 /model/info 给这个 KEY 的模型名是
+    # H3-PC / 展厅2-PC / J5-PC，这里用网关自己的名字，改名时同步改这一行。
+    model: J5-PC
 
 # 关闭智能体团队协作：宿主服务、工具、界面必须一起关。只关界面则 /team 仍可用；
 # 只关宿主服务则 tool-agent-team 注入失败，启动会直接报错。
