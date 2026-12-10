@@ -411,6 +411,12 @@ export class PiAiAdapter extends LlmAdapter {
       contextWindow: entry.contextWindow,
       maxTokens: entry.maxTokens,
       input: [...entry.input],
+      // The gateway names the levels a request may ask for, so each one is its
+      // own wire spelling: `reasoning_effort: "high"` is the request the group
+      // documented. A model without declared levels stays non-reasoning.
+      ...entry.reasoningEfforts === undefined ? {} : {
+        reasoningEfforts: Object.fromEntries(entry.reasoningEfforts.map(level => [level, level])),
+      },
     }))
     if (entries.length > 0) {
       // Materializing through the route's own resolver keeps every deployment

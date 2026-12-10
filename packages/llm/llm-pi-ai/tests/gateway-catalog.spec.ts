@@ -80,6 +80,27 @@ describe('discoverGatewayInventory', () => {
     await expect(discoverGatewayInventory({ baseURL: 'http://gateway:4000/v1' }))
       .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
   })
+
+  it('takes the thinking levels a group declares, dropping the ones this build cannot dispatch', async () => {
+    vi.stubGlobal('fetch', gatewayFetch({
+      '/model/info': { body: { data: [{ model_name: 'pc3' }, { model_name: 'pc2' }, { model_name: 'pc1' }] } },
+      '/model_group/info': { body: { data: [
+        // A level pi-ai has never heard of must not become a choice.
+        { model_group: 'pc3', mode: 'chat', max_input_tokens: 262144, max_output_tokens: 32768,
+          supports_reasoning: true, supported_reasoning_efforts: ['high', 'turbo', 'low'] },
+        // Reasoning off, levels named anyway: the flag decides.
+        { model_group: 'pc2', mode: 'chat', max_input_tokens: 8192, max_output_tokens: 1024,
+          supports_reasoning: false, supported_reasoning_efforts: ['low', 'high'] },
+        // On, but nothing this build can offer.
+        { model_group: 'pc1', mode: 'chat', max_input_tokens: 8192, max_output_tokens: 1024,
+          supports_reasoning: true, supported_reasoning_efforts: ['turbo'] },
+      ] } },
+    }))
+    const inventory = await discoverGatewayInventory({ baseURL: 'http://gateway:4000/v1', apiKey: 'k' })
+
+    // Escalation order, not the gateway's order.
+    expect(inventory.entries.map(entry => entry.reasoningEfforts)).toEqual([['low', 'high'], undefined, undefined])
+  })
 })
 
 /** A gateway-backed route whose model list comes from the endpoint only. */
@@ -164,6 +185,20 @@ describe('PiAiAdapter gateway catalog', () => {
     vi.setSystemTime(new Date('2026-12-10T08:05:00Z'))
     vi.stubGlobal('fetch', gatewayFetch({ '/model/info': { status: 503 } }))
     expect(await adapter.listModels('qwen-intranet')).toHaveLength(1)
+  })
+
+  it('offers the thinking levels the gateway declares, as its own wire spellings', async () => {
+    vi.stubGlobal('fetch', gatewayFetch({
+      '/model/info': { body: { data: [{ model_name: 'pc3' }] } },
+      '/model_group/info': { body: { data: [{ model_group: 'pc3', mode: 'chat', max_input_tokens: 262144,
+        max_output_tokens: 32768, supports_reasoning: true, supported_reasoning_efforts: ['low', 'high'] }] } },
+    }))
+    const adapter = adapterFor(gatewayRoute())
+
+    const resolved = await adapter.resolveModel('qwen-intranet', 'pc3')
+    // Exactly what the group named: `off` appears only when a route can spell
+    // "stop thinking", and this one declares no such level.
+    expect(resolved.reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'high'])
   })
 
   it('refuses a route that also lists models in configuration', () => {

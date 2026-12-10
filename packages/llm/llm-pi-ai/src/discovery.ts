@@ -27,7 +27,8 @@ import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
-import { catalogModels, type PiAiModality } from './catalog.ts'
+import { catalogModels, THINKING_LEVELS, type PiAiModality } from './catalog.ts'
+import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 
 /**
  * Protocols whose model listing this module can read. OpenAI protocols use
@@ -430,6 +431,12 @@ export interface GatewayInventoryEntry {
   readonly maxTokens: number
   /** Modalities the group declares, always including text. */
   readonly input: readonly PiAiModality[]
+  /**
+   * Thinking levels the group declares it accepts, in pi-ai's own vocabulary.
+   * Absent when the group declares no reasoning, or names no level this build
+   * can offer: a level the harness cannot dispatch is not a choice.
+   */
+  readonly reasoningEfforts?: readonly ModelThinkingLevel[]
 }
 
 /** One listed model left out of the inventory, and why. */
@@ -485,6 +492,26 @@ function recordsOf(value: unknown): Record<string, unknown>[] {
     const record = asRecord(item)
     return record === undefined ? [] : [record]
   })
+}
+
+/**
+ * The thinking levels one model group declares it accepts.
+ *
+ * The group report states reasoning twice: `supports_reasoning` says whether it
+ * thinks at all, and `supported_reasoning_efforts` names the levels it takes —
+ * the same strings a request sends as `reasoning_effort`. Only a level this
+ * build knows how to dispatch survives, so an endpoint naming a level pi-ai has
+ * never heard of offers no choice rather than a broken one; `off` is excluded
+ * because "not thinking" is not a declared effort, and the selector derives it.
+ * @param group - one `/model_group/info` entry.
+ * @returns the declared levels in pi-ai's escalation order, or `undefined`.
+ */
+function declaredReasoningEfforts(group: Record<string, unknown>): readonly ModelThinkingLevel[] | undefined {
+  if (group['supports_reasoning'] !== true) return undefined
+  const declared = group['supported_reasoning_efforts']
+  if (!Array.isArray(declared)) return undefined
+  const levels = THINKING_LEVELS.filter(level => level !== 'off' && declared.some(value => value === level))
+  return levels.length === 0 ? undefined : levels
 }
 
 /**
@@ -600,12 +627,14 @@ export async function discoverGatewayInventory(request: GatewayInventoryRequest)
       skipped.push({ id, reason: 'model group declares no max_output_tokens' })
       continue
     }
+    const reasoningEfforts = declaredReasoningEfforts(group)
     entries.push({
       id,
       name: id,
       contextWindow,
       maxTokens,
       input: group['supports_vision'] === true ? ['text', 'image'] : ['text'],
+      ...reasoningEfforts === undefined ? {} : { reasoningEfforts },
     })
   }
   return { entries, skipped }

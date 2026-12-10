@@ -47,7 +47,9 @@ const HOME_PATCH = `
         compat:
           supportsDeveloperRole: false
           maxTokensField: max_tokens
-          thinkingFormat: qwen
+          # 不设 thinkingFormat：网关按 OpenAI 的 reasoning_effort 档位声明思考强度，
+          # 而 pi-ai 的 qwen 格式只发一个布尔 enable_thinking，认不了具体档位。
+          # 网关哪天声明了档位，请求就按 reasoning_effort 发出去。
         # 模型清单以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出
         # 各自的上下文长度、输出上限与模态。这里不写死任何模型，网关增删模型无需改配置；
         # 网关未声明容量的模型会被跳过，不会按猜测值出现。
