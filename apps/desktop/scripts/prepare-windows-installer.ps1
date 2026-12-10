@@ -12,7 +12,18 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer
 if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Windows installer preparation requires Visual Studio C++ Build Tools and a Windows SDK.' }
 $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $visualStudio) { throw 'Visual Studio C++ Build Tools are missing.' }
-$vcvars = Join-Path $visualStudio 'VC/Auxiliary/Build/vcvars32.bat'
+# vcvars32.bat reads the registry through reg.exe, which a locked-down build host may forbid outright.
+# Set the x86 developer variables directly from the installation vswhere just located instead.
+$msvcVersion = (Get-ChildItem (Join-Path $visualStudio 'VC/Tools/MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1).Name
+$sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10'
+$sdkVersion = (Get-ChildItem (Join-Path $sdkRoot 'Include') -Directory | Sort-Object Name -Descending | Select-Object -First 1).Name
+$msvc = Join-Path $visualStudio "VC/Tools/MSVC/$msvcVersion"
+$vcvars = Join-Path $output 'vcvars-local.cmd'
+[IO.File]::WriteAllLines($vcvars, @('@echo off',
+  ('set "INCLUDE={0}\include;{1}\Include\{2}\ucrt;{1}\Include\{2}\shared;{1}\Include\{2}\um;{1}\Include\{2}\winrt;{1}\Include\{2}\cppwinrt"' -f $msvc, $sdkRoot, $sdkVersion),
+  ('set "LIB={0}\lib\x86;{1}\Lib\{2}\ucrt\x86;{1}\Lib\{2}\um\x86"' -f $msvc, $sdkRoot, $sdkVersion),
+  ('set "PATH={0}\bin\Hostx64\x86;{1}\bin\{2}\x86;%PATH%"' -f $msvc, $sdkRoot, $sdkVersion),
+  'exit /b 0'), [Text.Encoding]::Default)
 $compileScript = Join-Path $output 'compile-frame.cmd'
 $compileLines = @('@echo off', ('call "{0}" >nul' -f $vcvars), 'if errorlevel 1 exit /b %errorlevel%', ('cl /nologo /LD /MT /O1 /W4 /WX /EHsc "{0}" /Fo"{1}" /link /OUT:"{2}" /IMPLIB:"{3}" user32.lib gdi32.lib comdlg32.lib comctl32.lib dwmapi.lib gdiplus.lib ole32.lib shell32.lib uuid.lib advapi32.lib' -f $source, (Join-Path $output 'window-frame.obj'), $library, (Join-Path $output 'window-frame.lib')))
 [IO.File]::WriteAllLines($compileScript, $compileLines, [Text.Encoding]::Default)

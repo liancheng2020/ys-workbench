@@ -40,6 +40,15 @@ import {
 } from './macos-app-update-config.mjs'
 
 /**
+ * 本发行版对外宣称的版本号，留空表示沿用 manifests 的 lockstep 版本。
+ *
+ * 上游用同一条版本号贯穿全部 440 个包（`verify-version-sync` 会校验），改成 0.2.3 就是 440 个文件的
+ * 改动，以后合上游必然冲突。所以这里把「发给同事的版本」和「仓库 lockstep 版本」解耦：
+ * 只影响打包产物的文件名和安装后的 app.getVersion()，不碰任何 package.json。
+ */
+const RELEASE_VERSION = '0.2.3'
+
+/**
  * Create electron-builder configuration from one release environment.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {NodeJS.Platform} hostPlatform - Build-host platform used when no explicit target is present.
@@ -68,7 +77,9 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = packagesMacOS && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+  // Unsigned builds publish nothing and reach no policy service, so they carry no
+  // mandatory-update metadata — an internal build must not bake in a fake origin.
+  const policy = unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -111,22 +122,26 @@ export function createElectronBuilderConfig(
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+  const packagedVersion = RELEASE_VERSION === '' ? buildVersion : RELEASE_VERSION
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
-    protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
+    protocols: [{ name: 'ys工作台', schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
-      ...buildVersion === productVersion ? {} : { version: buildVersion },
+      ...packagedVersion === productVersion ? {} : { version: packagedVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
-    productName: 'DeepSeek Harness',
-    // The default copyright uses author.name; this line names the product instead.
-    copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+    productName: 'ys工作台',
+    // A Chinese binary name is unreadable to cmd.exe in a non-UTF-8 code page, which breaks the
+    // bundled dsh.cmd launcher; keep the display name Chinese and the executable ASCII.
+    executableName: 'ys-workbench',
+    // The default copyright uses author.name; this line names the company that ships the build.
+    copyright: `Copyright © ${new Date().getFullYear()} Shanghai Yinsheng Information Technology Co., Ltd.`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    artifactName: `ys-workbench-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,

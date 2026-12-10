@@ -1,11 +1,13 @@
 {
   "name": "@deepseek-ai/dsh-desktop",
-  "description": "Electron desktop shell for a bundled dsh runtime and external plugins",
+  "productName": "ys工作台",
+  "executableName": "ys-workbench",
+  "description": "ys工作台：公司内网 AI 工作台，内置模型网关与知识库检索",
   "version": "0.2.3-alpha.4",
   "private": true,
   "license": "MIT",
   "author": {
-    "name": "Hangzhou DeepSeek Artificial Intelligence Co., Ltd."
+    "name": "Shanghai Yinsheng Information Technology Co., Ltd."
   },
   "type": "module",
   "main": "lib/main.js",
