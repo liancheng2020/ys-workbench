@@ -1,0 +1,201 @@
+/**
+ * A pi-ai route whose model list comes from an OpenAI-compatible gateway.
+ *
+ * The gateway answers two questions the installed pi-ai catalog cannot: which
+ * models this credential may use (`/model/info`) and what each one is
+ * (`/model_group/info`). This plugin reads both, turns the intersection into
+ * resolved pi-ai profiles, and keeps one adapter registered for its route while
+ * replacing the profiles underneath whenever the gateway's list changes — so
+ * adding or removing a model at the gateway reaches the model selector without
+ * a configuration edit or a restart.
+ *
+ * Reads are cheap and conditional: a periodic check fetches only the name list
+ * and stops there unless the set actually changed, and it runs only while a
+ * surface has read the route recently. Nothing polls an idle desktop.
+ *
+ * A model the gateway reports without capacities is left out rather than sized
+ * by a guess: pi-ai requires a context window and an output ceiling, and an
+ * invented one would trim history or cap replies at a number nobody chose.
+ *
+ * @module dsh-llm-gateway-catalog
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { credentialRef, normalizeApiKey } from '@deepseek-ai/dsh-credentials'
+import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
+import { INVALID_CREDENTIAL_CODE, LlmError } from '@deepseek-ai/dsh-llm'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
+import { authContextFrom, credentialStoreFrom } from '@deepseek-ai/dsh-llm-pi-ai/src/auth.ts'
+import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai/src/config.ts'
+import { readAvailableModels, readGatewayInventory } from './inventory.ts'
+import type { GatewayRequest } from './inventory.ts'
+import { buildProfiles } from './profiles.ts'
+import { GatewayCatalogAdapter } from './wrapper.ts'
+
+/** Plugin configuration: one gateway route. */
+export interface Config {
+  /** Route key the models register under; also the provider id surfaces show. */
+  provider: string
+  /** Display name shown in the model selector. */
+  displayName: string
+  /** Request base of the gateway, e.g. `http://gateway:4000/v1`. */
+  baseURL: string
+  /** Wire protocol the gateway speaks. */
+  api: string
+  /** Credential reference resolved per call; absent defers to pi-ai's own discovery. */
+  apiKeyEnv?: string
+  /** Deployment headers sent with every request and every inventory read. */
+  headers?: Record<string, string>
+  /** How often the watcher looks at the gateway while a surface is reading this route. */
+  pollIntervalMs: number
+  /** How long after the last read the watcher keeps polling. */
+  activeWindowMs: number
+  /** Ceiling on one inventory read; a hung endpoint must not hold a selector open. */
+  requestTimeoutMs: number
+}
+
+export const Config: z<Config> = z.object({
+  provider: z.string().required(),
+  displayName: z.string(),
+  baseURL: z.string().required(),
+  api: z.string().default('openai-completions'),
+  apiKeyEnv: z.string().role('credential-ref'),
+  headers: z.dict(z.string()),
+  pollIntervalMs: z.number().default(5000),
+  activeWindowMs: z.number().default(30_000),
+  requestTimeoutMs: z.number().default(10_000),
+})
+
+export const name = 'llm-gateway-catalog'
+
+export const inject = ['llm']
+
+/** Whether two name lists describe the same set, ignoring order. */
+function sameModels(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every(id => right.includes(id))
+}
+
+/**
+ * Register one gateway-backed pi-ai route and keep its models current.
+ * @param ctx - context carrying the LLM registry and credential services.
+ * @param config - the route and the watcher's timing.
+ */
+export function apply(ctx: Context, config: Config): void {
+  const provider = config.provider
+  const displayName = config.displayName ?? provider
+
+  /**
+   * Resolve one credential reference, or explain why it is unusable.
+   *
+   * A named reference that misses must fail loud: handing pi-ai `undefined`
+   * would let it pick up an unrelated ambient key and bill another tenant.
+   */
+  const resolveCredential = async (ref: string, route: string): Promise<string | undefined> => {
+    const credentials = ctx.get('credentials')
+    const hit = credentials !== undefined
+      ? (await credentials.resolve(credentialRef(ref)))?.value
+      : launchEnvironmentOf(ctx).get(credentialRef(ref))?.value
+    if (hit !== undefined && hit.length > 0) {
+      const checked = normalizeApiKey(hit)
+      if (checked.ok) return checked.value
+      const defect: Record<ApiKeyRejection, string> = {
+        empty: `is blank; set ${ref} to the raw key or export it in the launching environment`,
+        illegalCharacters: `contains characters no HTTP header can carry; set ${ref} to the raw key alone`,
+      }
+      throw new LlmError(`llm-gateway-catalog: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE)
+    }
+    throw new LlmError(
+      `llm-gateway-catalog: no credential for route "${route}"; ${ref} is not set — store it through the`
+      + ' credentials service or export it in the launching environment',
+      'MISSING_CREDENTIAL',
+    )
+  }
+
+  const resolveApiKey = async (route: string, profile: ResolvedPiAiProviderProfile): Promise<string | undefined> => {
+    const ref = profile.apiKeyEnv
+    if (ref === undefined) return undefined
+    return resolveCredential(ref, route)
+  }
+
+  const auth = { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) }
+  let adapter: PiAiAdapter | undefined
+  let served: readonly string[] = []
+  let lastRead = 0
+  let stopped = false
+
+  const request = async (signal: AbortSignal): Promise<GatewayRequest> => {
+    const base: GatewayRequest = {
+      baseURL: config.baseURL,
+      ...config.headers === undefined ? {} : { headers: config.headers },
+      signal,
+    }
+    if (config.apiKeyEnv === undefined) return base
+    const apiKey = await resolveCredential(config.apiKeyEnv, provider)
+    return apiKey === undefined ? base : { ...base, apiKey }
+  }
+
+  /** Read the gateway and swap the served models when they changed. */
+  const refresh = async (): Promise<void> => {
+    if (stopped) return
+    const signal = AbortSignal.timeout(config.requestTimeoutMs)
+    try {
+      const base = await request(signal)
+      const names = await readAvailableModels(base)
+      // The cheap check: an unchanged name list means the expensive report
+      // would say what the route already serves.
+      if (adapter !== undefined && sameModels(names, served)) return
+      const inventory = await readGatewayInventory(base)
+      if (inventory.models.length === 0) {
+        // An empty list cannot form a route, and dropping the previous one
+        // would take the composer's models away over a gateway hiccup.
+        ctx.logger.warn(`llm-gateway-catalog: "${provider}" reported no usable models; keeping the current list`)
+        return
+      }
+      const profiles = buildProfiles({
+        provider,
+        displayName,
+        baseURL: config.baseURL,
+        api: config.api,
+        ...config.apiKeyEnv === undefined ? {} : { apiKeyEnv: config.apiKeyEnv },
+        ...config.headers === undefined ? {} : { headers: config.headers },
+      }, inventory.models)
+      // Swapped, not mutated: a reply already streaming holds the previous
+      // adapter and finishes on the models it started with.
+      adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey, auth })
+      served = inventory.models.map(model => model.id)
+      if (inventory.skipped.length > 0) {
+        ctx.logger.debug(`llm-gateway-catalog: "${provider}" skipped ${inventory.skipped.length} model(s):`
+          + ` ${inventory.skipped.map(skip => `${skip.id} (${skip.reason})`).join(', ')}`)
+      }
+    } catch (error: unknown) {
+      ctx.logger.warn(`llm-gateway-catalog: reading "${provider}" failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const wrapper = new GatewayCatalogAdapter({
+    provider,
+    displayName,
+    current: () => adapter,
+    activity: () => { lastRead = Date.now() },
+  })
+  ctx.llm.registerAdapter([provider], wrapper)
+
+  ctx.effect(() => {
+    const timer = setInterval(() => {
+      // Only a surface that recently read this route keeps the watcher awake;
+      // an idle desktop asks the gateway nothing.
+      if (Date.now() - lastRead > config.activeWindowMs) return
+      void refresh()
+    }, config.pollIntervalMs)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+    }
+  })
+
+  // The first read happens without waiting for a selector, so the route is
+  // ready by the time one opens.
+  void refresh()
+}

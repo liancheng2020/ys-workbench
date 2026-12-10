@@ -35,25 +35,17 @@ const BYPASS_HOSTS: readonly string[] = [GATEWAY.split(':')[0] as string, '127.0
 /** Provider, agent preset, and MCP wiring appended to the home patch layer. */
 const HOME_PATCH = `
 # 内网 Qwen 网关（OpenAI Chat Completions 兼容）。密钥见 \$DSH_HOME/.env。
-- id: llm-pi-ai
-  name: "@deepseek-ai/dsh-llm-pi-ai"
+# 模型清单完全以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出各自
+# 的上下文长度、输出上限、模态与思考档位。这里不写死任何模型，网关增删模型无需改配置；
+# 网关未声明容量的模型会被跳过，不会按猜测值出现。选择器打开后 5 秒检查一次变更。
+- id: gateway-catalog
+  name: "@deepseek-ai/dsh-llm-gateway-catalog"
   config:
-    providers:
-      qwen-intranet:
-        displayName: 内网 Qwen
-        apiKeyEnv: QWEN_API_KEY
-        api: openai-completions
-        baseURL: http://${GATEWAY}/v1
-        compat:
-          supportsDeveloperRole: false
-          maxTokensField: max_tokens
-          # 不设 thinkingFormat：网关按 OpenAI 的 reasoning_effort 档位声明思考强度，
-          # 而 pi-ai 的 qwen 格式只发一个布尔 enable_thinking，认不了具体档位。
-          # 网关哪天声明了档位，请求就按 reasoning_effort 发出去。
-        # 模型清单以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出
-        # 各自的上下文长度、输出上限与模态。这里不写死任何模型，网关增删模型无需改配置；
-        # 网关未声明容量的模型会被跳过，不会按猜测值出现。
-        gatewayCatalog: true
+    provider: qwen-intranet
+    displayName: 内网 Qwen
+    apiKeyEnv: QWEN_API_KEY
+    api: openai-completions
+    baseURL: http://${GATEWAY}/v1
 
 # 内网 WeKnora 知识库 MCP（线上服务 192.168.110.228:8090）。端点只暴露只读工具：
 # 列出知识库 / 语义检索 / 列出文档 / 阅读文档 / Wiki 搜索与阅读。token 见 \$DSH_HOME/.env。
