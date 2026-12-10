@@ -202,14 +202,44 @@ async function readIfPresent(path: string): Promise<string> {
 }
 
 /**
+ * Whether the patch text can receive appended entries.
+ *
+ * The user layer must be one top-level YAML array (`loadOptionalPatches`
+ * refuses anything else). `''`, `[]` and `{}` are all "no patches yet" — the
+ * crash dialog's "disable third-party plugins" button writes `{}` — so they are
+ * replaced rather than appended to: `{}` followed by a sequence is two nodes
+ * glued together, which is not YAML at all and fails the boot parse. Anything
+ * that is not an array cannot be repaired by appending either, so it is
+ * replaced after a backup.
+ * @param text - current file content.
+ * @returns how the seed may write into this file.
+ */
+function patchTargetKind(text: string): 'empty' | 'array' | 'foreign' {
+  const content = text.split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '' && !line.startsWith('#'))
+    .join('\n')
+  if (content === '' || content === '[]' || content === '{}') return 'empty'
+  return content.startsWith('-') ? 'array' : 'foreign'
+}
+
+/**
  * Append the seed block once, preserving anything the user already has.
  * @param path - absolute path of the home patch layer.
  */
 async function seedPatch(path: string): Promise<void> {
   const existing = await readIfPresent(path)
   if (existing.includes(MARKER)) return
-  const separator = existing === '' ? '' : existing.endsWith('\n') ? '\n' : '\n\n'
-  await writeFile(path, `${existing}${separator}${MARKER}${HOME_PATCH}`, 'utf8')
+  const kind = patchTargetKind(existing)
+  if (kind === 'array') {
+    const separator = existing.endsWith('\n') ? '\n' : '\n\n'
+    await writeFile(path, `${existing}${separator}${MARKER}${HOME_PATCH}`, 'utf8')
+    return
+  }
+  // A placeholder or an unusable document: keep the original beside the file
+  // so a hand-written layer is never lost, then write one clean array.
+  if (existing.trim() !== '') await writeFile(`${path}.bak`, existing, 'utf8')
+  await writeFile(path, `${MARKER}${HOME_PATCH}`, 'utf8')
 }
 
 /**
