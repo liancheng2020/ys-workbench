@@ -49,7 +49,7 @@ import {
  * 每发一次新包就 +1：同一版本号的两个包无法从文件名或「关于」页区分，而同事反馈问题时报的正是
  * 这两个地方。递增也让将来接自动更新时 feed 的版本比较成立（electron-updater 用 semver 比大小）。
  */
-const RELEASE_VERSION = '0.2.5'
+const RELEASE_VERSION = '0.2.4'
 
 /**
  * 本地密钥文件，刻意不进仓库：只存在于构建机（与开发机）的 `apps/desktop/` 下。
