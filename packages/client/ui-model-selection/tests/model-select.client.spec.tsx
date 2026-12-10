@@ -238,6 +238,38 @@ describe('ModelSelect declared context capacity', () => {
   })
 })
 
+describe('ModelSelect declared input modalities', () => {
+  /** Three routes: one takes images, one takes text only, one discloses nothing. */
+  const withModalities = () => state({
+    groups: [{
+      id: 'deepseek-official',
+      name: 'DeepSeek',
+      models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', inputModalities: ['text', 'image'], contextWindow: 262_144 },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', inputModalities: ['text'] },
+        { id: 'deepseek-v4-lite', name: 'DeepSeek-V4-Lite' },
+      ],
+    }],
+  })
+
+  it('marks only the route that accepts images, leaving the rest unmarked', () => {
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+      directory={createSnapshotStore(withModalities())}
+      load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+
+    // The badge sits inside its own row, so the assertion is per row rather
+    // than a document-wide count that would pass on the wrong model.
+    const rows = screen.getAllByRole('menuitemradio')
+    const marked = (name: string) => within(rows.find(row => row.textContent?.includes(name))!)
+      .queryAllByRole('img', { name: '支持图像输入' })
+    expect(marked('DeepSeek-V4-Flash')).toHaveLength(1)
+    expect(marked('DeepSeek-V4-Pro')).toHaveLength(0)
+    expect(marked('DeepSeek-V4-Lite')).toHaveLength(0)
+  })
+})
+
 describe('ModelSelect reasoning effort', () => {
   it('renders effort names without descriptions and submits the effort as part of the session selection', async () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())

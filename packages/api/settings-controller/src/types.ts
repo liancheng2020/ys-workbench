@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-api-settings-controller/types
  */
 
-import type { LlmModelBadge } from '@deepseek-ai/dsh-llm/types'
+import type { LlmModelBadge, ModelModality } from '@deepseek-ai/dsh-llm/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -66,6 +66,11 @@ export interface ModelCatalogModel {
    * figure only where the configuration actually carries one.
    */
   readonly contextWindow?: number
+  /**
+   * Input modalities the route accepts. Absent when the route discloses none,
+   * which a selector reads as "unknown" rather than "text only".
+   */
+  readonly inputModalities?: readonly ModelModality[]
 }
 
 /** One provider and its successfully loaded model catalog. */

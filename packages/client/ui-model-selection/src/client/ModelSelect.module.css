@@ -318,6 +318,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Declared image input, shown only by a catalog entry that advertises it. */
+.vision {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .badgedName {
   display: inline-flex;
   align-items: center;

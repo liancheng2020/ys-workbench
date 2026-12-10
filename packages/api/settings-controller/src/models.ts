@@ -47,6 +47,9 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
           ...(resolved.context?.contextWindow === undefined
             ? {}
             : { contextWindow: resolved.context.contextWindow }),
+          ...(resolved.inputModalities === undefined
+            ? {}
+            : { inputModalities: [...resolved.inputModalities] }),
         }
       }))
       return {

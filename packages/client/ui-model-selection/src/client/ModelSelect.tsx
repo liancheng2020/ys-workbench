@@ -37,7 +37,7 @@ import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
+  IconDataOutlineRegular, IconEyeOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: the `useMobile` standard prop merge.
@@ -684,8 +684,18 @@ export function ModelSelect(
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
                             </span>
-                            {/* Only the capacities the catalog discloses; a route
-                                that advertises none renders the name alone. */}
+                            {/* Only the modalities the catalog discloses; a
+                                route that advertises none renders the name alone. */}
+                            {model.inputModalities?.includes('image') === true && (
+                              <span
+                                className={css.vision}
+                                role="img"
+                                aria-label={t('option.vision')}
+                                title={t('option.vision')}
+                              >
+                                <IconEyeOutlineRegular size={12} />
+                              </span>
+                            )}
                             {model.contextWindow === undefined ? null : (
                               <span className={css.modelMeta}>{formatContextWindow(model.contextWindow)}</span>
                             )}
