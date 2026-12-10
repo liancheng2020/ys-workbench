@@ -754,12 +754,28 @@ export interface RouteCatalogRequest {
   modelOverrides?: Readonly<Record<string, PiAiModelOverride>>
   /** Route-level wire-compatibility switches, landing on each model whose protocol declares them; entries override per field. */
   compat?: PiAiCompatProfile
-  /** Context capacity for a model neither the entry nor the catalog sizes. */
-  defaultContextWindow: number
-  /** Output capability for a model neither the entry nor the catalog sizes. */
-  defaultMaxTokens: number
+  /**
+   * Context capacity for a model neither the entry nor the catalog sizes. A
+   * route that reports its own capacities omits this: nothing below it answers,
+   * so an unsized model is refused rather than sized by a guess.
+   */
+  defaultContextWindow?: number
+  /**
+   * Output capability for a model neither the entry nor the catalog sizes.
+   * Omitted for the same reason as {@link defaultContextWindow}.
+   */
+  defaultMaxTokens?: number
   /** Modalities for a model neither the entry nor the catalog declares. */
   defaultInput: Model<Api>['input']
+  /**
+   * Whether a route may resolve without a single model.
+   *
+   * An empty route is a configuration error for every route that states its
+   * models here, because an empty list could serve no request. A gateway-backed
+   * route states none: its endpoint answers the list, and the first inventory
+   * read fills it, so at resolution time it is legitimately empty.
+   */
+  allowEmpty?: boolean
 }
 
 /** An expected configuration failure that stored-catalog reads may retain for repair. */
@@ -990,7 +1006,7 @@ export function resolveRouteModels(
   const entries: readonly PiAiModelProfile[] = configured.length > 0
     ? configured
     : [...defaults.values()].map(model => ({ id: model.id, ...overrides[model.id] }))
-  if (entries.length === 0) {
+  if (entries.length === 0 && request.allowEmpty !== true) {
     invalid(provider, 'resolves no models; the installed catalog does not describe this route, so its models'
       + ' must be listed in configuration')
   }
@@ -1021,12 +1037,20 @@ export function resolveRouteModels(
     // is a guess by construction, which is why it is a configurable route field
     // rather than a constant buried here.
     const contextWindow = entry.contextWindow ?? base?.contextWindow ?? request.defaultContextWindow
+    if (contextWindow === undefined) {
+      invalid(provider, `model "${entry.id}" has no context window: neither its entry, the installed catalog,`
+        + ' nor the route\'s defaultContextWindow sizes it')
+    }
     if (!Number.isInteger(contextWindow) || contextWindow <= 0) {
-      invalid(provider, `model "${entry.id}" contextWindow must be a positive integer`)
+      invalid(provider, `model "${entry.id}" contextWindow must be a positive integer, got ${contextWindow}`)
     }
     const maxTokens = entry.maxTokens ?? base?.maxTokens ?? request.defaultMaxTokens
+    if (maxTokens === undefined) {
+      invalid(provider, `model "${entry.id}" has no output ceiling: neither its entry, the installed catalog,`
+        + ' nor the route\'s defaultMaxTokens sizes it')
+    }
     if (!Number.isInteger(maxTokens) || maxTokens <= 0) {
-      invalid(provider, `model "${entry.id}" maxTokens must be a positive integer`)
+      invalid(provider, `model "${entry.id}" maxTokens must be a positive integer, got ${maxTokens}`)
     }
     // Only a value the profile named is a deployment choice; the catalog's is
     // the model's capability and stays out of request defaults.
@@ -1069,7 +1093,11 @@ export function resolveRouteModels(
   // models take beside one only its anthropic models do, and neither should
   // fail for the other's sake. What is refused is a route default no model on
   // the route could ever read, which is a route that will not behave as written.
+  // A gateway-backed route states its switches before it has any model to apply
+  // them to, so the same check runs again over the inventory that arrives.
+  const undecided = request.allowEmpty === true && serviceableModels.length === 0
   for (const [field] of configuredCompatEntries(request.compat)) {
+    if (undecided) break
     const takers = compatProtocols(field)
     if (serviceableModels.some(model => takers.includes(model.api))) continue
     invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`

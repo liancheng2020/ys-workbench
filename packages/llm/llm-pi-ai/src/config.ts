@@ -16,7 +16,9 @@
  */
 import type { Volatile } from '@deepseek-ai/cordis'
 
-import type { CacheRetention, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
+import type {
+  Api, CacheRetention, Model, ModelThinkingLevel, Provider, ThinkingBudgets, Transport,
+} from '@earendil-works/pi-ai'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
@@ -125,6 +127,18 @@ export interface PiAiProviderProfile {
    */
   models?: PiAiModelProfile[]
   /**
+   * Serve the models a gateway enumerates for this route's credential instead
+   * of a list written here. The endpoint's credential-scoped listing decides
+   * which models a session may pick and its model groups size them, so the
+   * selector follows the gateway — including models added there after this
+   * build shipped — without a configuration edit. Names are never renamed and
+   * no capacity is guessed: a model the gateway does not size is left out.
+   *
+   * Mutually exclusive with {@link models}, which would be a second, competing
+   * answer to the same question.
+   */
+  gatewayCatalog?: boolean
+  /**
    * Installed-catalog customizations by model id: each entry reshapes that
    * one model with the same fields a {@link models} entry takes, while the
    * rest of the catalog keeps serving untouched. Only meaningful on a catalog
@@ -222,6 +236,8 @@ export interface ResolvedPiAiProviderProfile
   provider: string
   /** Resolved display name for selectors and configuration surfaces. */
   displayName: string
+  /** Modalities after defaulting: a model neither its entry nor the catalog declares receives these. */
+  defaultInput: PiAiModality[]
   /** Validated credential reference, when one is configured. */
   apiKeyEnv?: CredentialRef
   /** Positive finite provider-idle interval after defaulting. */
@@ -255,6 +271,15 @@ export interface ResolvedPiAiProviderProfile
    * own, so a catalog capability must not appear here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Whether this route serves the model list its gateway enumerates. */
+  gatewayCatalog: boolean
+  /**
+   * The live model list this route's provider serves, in materialization
+   * order. It is the same array the provider reads, not a copy: a
+   * gateway-backed route appends the models it discovers here, so `listModels`
+   * and `resolveModelInfo` see them without rebuilding the provider.
+   */
+  servedModels: Model<Api>[]
 }
 
 /** Plugin configuration: the provider routes this instance owns. */
@@ -382,6 +407,7 @@ const profile = z.object({
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
   models: z.array(modelProfile),
+  gatewayCatalog: z.boolean().default(false),
   modelOverrides: z.dict(modelOverride),
   compat: compatProfile,
   defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW),
@@ -561,6 +587,11 @@ export function resolveProfiles(
     if (defaultInput.length === 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" defaultInput must name at least one modality`)
     }
+    const gatewayCatalog = source.gatewayCatalog === true
+    if (gatewayCatalog && (source.models?.length ?? 0) > 0) {
+      throw new Error(`llm-pi-ai: provider "${provider}" sets gatewayCatalog beside a models list; the gateway is`
+        + ' the single source of that list, so declare one or the other')
+    }
     // The route key, not the installed provider's own name: the directory has
     // always shown route keys, and a catalog route must not silently rename
     // itself on every configuration surface just because it gained a profile.
@@ -568,6 +599,10 @@ export function resolveProfiles(
     let catalog: RouteCatalog | undefined
     let piProvider: Provider | undefined
     let catalogError: string | undefined
+    // The live list the provider reads. Gateway-backed routes append the models
+    // their endpoint enumerates here, so keeping this array as the request's
+    // model list is what makes a discovered model serviceable.
+    const servedModels: Model<Api>[] = []
     try {
       catalog = resolveRouteModels({
         provider,
@@ -577,16 +612,23 @@ export function resolveProfiles(
         ...source.modelOverrides === undefined ? {} : { modelOverrides: source.modelOverrides },
         ...source.compat === undefined ? {} : { compat: source.compat },
         defaultInput,
-        defaultContextWindow: source.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-        defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
+        // A gateway-backed route declines the guess: nothing sizes a model the
+        // endpoint describes incompletely, so it is left out instead of
+        // inheriting a capacity this build invented. Its empty list is also the
+        // expected state, not a configuration error: the endpoint answers it.
+        ...gatewayCatalog ? { allowEmpty: true } : {
+          defaultContextWindow: source.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+          defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
+        },
       }, validation)
       catalogError = catalog.modelErrors.values().next().value
+      servedModels.push(...catalog.models)
       piProvider = buildProvider({
         provider,
         displayName,
         ...source.api === undefined ? {} : { api: source.api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
-        models: catalog.models,
+        models: servedModels,
         namesCredential: source.apiKeyEnv !== undefined,
       })
     } catch (error) {
@@ -596,6 +638,7 @@ export function resolveProfiles(
     const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
     resolved.set(provider, {
       ...rest,
+      defaultInput,
       ...requestImageMaxBytes === undefined ? {} : { maxImageBytes: requestImageMaxBytes },
       provider,
       displayName,
@@ -611,6 +654,8 @@ export function resolveProfiles(
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
       configuredMaxTokens: catalog?.configuredMaxTokens ?? new Map(),
       modelErrors: catalog?.modelErrors ?? new Map(),
+      gatewayCatalog,
+      servedModels,
       ...piProvider === undefined ? {} : { piProvider },
       ...catalogError === undefined ? {} : { catalogError },
     })
