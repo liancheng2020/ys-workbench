@@ -21,6 +21,9 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+// Type-only imports that augment Context with the settings service and Fiber with its entry.
+import type {} from '@deepseek-ai/dsh-settings'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef, normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
@@ -181,6 +184,25 @@ export function apply(ctx: Context, config: Config): void {
     activity: () => { lastRead = Date.now() },
   })
   ctx.llm.registerAdapter([provider], wrapper)
+
+  // The provider directory is what makes this route *configured* for everything
+  // outside the LLM seam: the desktop welcome gate asks the directory for each
+  // route's credential reference and only enters the workspace when one of them
+  // is stored. Without this entry the route serves models but the app still
+  // greets the user with a sign-in page.
+  ctx.inject(['settings'], (child) => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
+  })
+  const settingsNs = ctx.fiber.entry?.options.id ?? name
+  const directory = ctx.llm.registerConfigurableProviders([{
+    provider,
+    displayName,
+    settingsNs,
+    // This plugin's whole config is the route, and `apiKeyEnv` sits at its root.
+    settingsPath: [],
+    declared: true,
+  }])
+  ctx.effect(() => () => { directory() })
 
   ctx.effect(() => {
     const timer = setInterval(() => {
