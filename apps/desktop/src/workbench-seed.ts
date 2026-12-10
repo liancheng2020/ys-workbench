@@ -34,6 +34,7 @@ const BYPASS_HOSTS: readonly string[] = [GATEWAY.split(':')[0] as string, '127.0
 
 /** Provider, agent preset, and MCP wiring appended to the home patch layer. */
 const HOME_PATCH = `
+# 本节由 ys工作台 在每次启动时按当前版本重写，改动会被覆盖。
 # 内网 Qwen 网关（OpenAI Chat Completions 兼容）。密钥见 \$DSH_HOME/.env。
 # 模型清单完全以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出各自
 # 的上下文长度、输出上限、模态与思考档位。这里不写死任何模型，网关增删模型无需改配置；
@@ -218,16 +219,22 @@ function patchTargetKind(text: string): 'empty' | 'array' | 'foreign' {
 }
 
 /**
- * Append the seed block once, preserving anything the user already has.
+ * Write the preseed block, replacing whatever an earlier version wrote.
+ *
+ * The block is generated content, not user content: a build that renamed a
+ * plugin or dropped a field must be able to correct an installed profile, or
+ * the stale block keeps failing configuration validation forever (the marker
+ * would make every later launch skip the file). Everything before the marker
+ * is the user's own layer and is preserved as long as it is a patch array.
  * @param path - absolute path of the home patch layer.
  */
 async function seedPatch(path: string): Promise<void> {
   const existing = await readIfPresent(path)
-  if (existing.includes(MARKER)) return
-  const kind = patchTargetKind(existing)
-  if (kind === 'array') {
-    const separator = existing.endsWith('\n') ? '\n' : '\n\n'
-    await writeFile(path, `${existing}${separator}${MARKER}${HOME_PATCH}`, 'utf8')
+  const markerAt = existing.indexOf(MARKER)
+  const head = markerAt === -1 ? existing : existing.slice(0, markerAt)
+  if (patchTargetKind(head) === 'array') {
+    const separator = head === '' || head.endsWith('\n') ? '' : '\n'
+    await writeFile(path, `${head}${separator}${MARKER}${HOME_PATCH}`, 'utf8')
     return
   }
   // A placeholder or an unusable document: keep the original beside the file
