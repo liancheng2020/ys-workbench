@@ -60,10 +60,6 @@ import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attac
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
-import { resolveRouteModels } from './catalog.ts'
-import type { PiAiModelProfile } from './config.ts'
-import { discoverGatewayInventory } from './discovery.ts'
-import type { GatewayInventory } from './discovery.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
@@ -293,28 +289,12 @@ function requestHeaders(
 }
 
 /**
- * How long a gateway-backed route serves the list it discovered before asking
- * again. A model added at the gateway reaches every selector within this
- * window without a configuration edit or a manual refresh.
- */
-const GATEWAY_CATALOG_TTL_MS = 60_000
-
-/** Ceiling on one inventory read; a hung endpoint must not hold the selector open. */
-const GATEWAY_INVENTORY_TIMEOUT_MS = 10_000
-
-/**
  * pi-ai-backed multi-provider adapter. Each operation reads the current
  * profiles, so a configuration change reaches the next request without a
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
   private snapshot: PiAiSnapshot | undefined
-
-  /** Per-route inventory state: when it last landed, and the read still in flight. */
-  private readonly gateway = {
-    fetchedAt: new Map<string, number>(),
-    pending: new Map<string, Promise<void>>(),
-  }
 
   constructor(private readonly config: PiAiAdapterOptions) {
     super()
@@ -353,95 +333,6 @@ export class PiAiAdapter extends LlmAdapter {
     return profile
   }
 
-  /**
-   * Appoint a gateway-backed route the models its endpoint enumerates.
-   *
-   * The models are appended to the profile's served list, which is the very
-   * array the route's provider reads, so the next `listModels` and
-   * `resolveModelInfo` see them without rebuilding the provider. A read is
-   * shared while in flight and repeated only once {@link GATEWAY_CATALOG_TTL_MS}
-   * has passed; a read that fails keeps the models already served, and only a
-   * route that has never loaded rejects — which is what lets the catalog report
-   * a gateway it cannot reach instead of showing an empty selector.
-   * @param provider - route key whose profile decides whether to read.
-   * @param snapshot - the profiles this operation captured.
-   */
-  private async refreshGatewayCatalog(provider: string, snapshot: PiAiSnapshot): Promise<void> {
-    const profile = this.profileOf(snapshot, provider)
-    if (!profile.gatewayCatalog) return
-    const landed = this.gateway.fetchedAt.get(provider)
-    if (landed !== undefined && Date.now() - landed < GATEWAY_CATALOG_TTL_MS) return
-    const inflight = this.gateway.pending.get(provider)
-    if (inflight !== undefined) return inflight
-    const read = this.readGatewayCatalog(provider, profile).finally(() => {
-      if (this.gateway.pending.get(provider) === read) this.gateway.pending.delete(provider)
-    })
-    this.gateway.pending.set(provider, read)
-    return read
-  }
-
-  /**
-   * Read one route's inventory and append the models it does not serve yet.
-   * @param provider - route key the models are stamped with.
-   * @param profile - that route's resolved configuration.
-   */
-  private async readGatewayCatalog(provider: string, profile: ResolvedPiAiProviderProfile): Promise<void> {
-    const baseURL = profile.baseURL
-    if (baseURL === undefined) {
-      throw new LlmError(`pi-ai provider "${provider}" enables gatewayCatalog without a baseURL`, 'INVALID_CONFIG')
-    }
-    const apiKey = await this.config.resolveApiKey(provider, profile)
-    let inventory: GatewayInventory
-    try {
-      inventory = await discoverGatewayInventory({
-        baseURL,
-        ...apiKey === undefined ? {} : { apiKey },
-        ...profile.headers === undefined ? {} : { headers: profile.headers },
-        signal: AbortSignal.timeout(GATEWAY_INVENTORY_TIMEOUT_MS),
-      })
-    } catch (error: unknown) {
-      // A route already serving models has something to show; only the first
-      // read is allowed to reject, so the failure reaches the catalog surface.
-      if (profile.servedModels.length > 0) return
-      throw error
-    }
-    const entries: PiAiModelProfile[] = inventory.entries.map(entry => ({
-      id: entry.id,
-      name: entry.name,
-      contextWindow: entry.contextWindow,
-      maxTokens: entry.maxTokens,
-      input: [...entry.input],
-      // The gateway names the levels a request may ask for, so each one is its
-      // own wire spelling: `reasoning_effort: "high"` is the request the group
-      // documented. A model without declared levels stays non-reasoning.
-      ...entry.reasoningEfforts === undefined ? {} : {
-        reasoningEfforts: Object.fromEntries(entry.reasoningEfforts.map(level => [level, level])),
-      },
-    }))
-    if (entries.length > 0) {
-      // Materializing through the route's own resolver keeps every deployment
-      // choice — protocol, compatibility switch, reasoning, default modality —
-      // identical to a model written in configuration.
-      const catalog = resolveRouteModels({
-        provider,
-        ...profile.api === undefined ? {} : { api: profile.api },
-        baseURL,
-        models: entries,
-        ...profile.compat === undefined ? {} : { compat: profile.compat },
-        defaultInput: [...profile.defaultInput],
-      }, 'deferred')
-      const served = new Set(profile.servedModels.map(model => model.id))
-      for (const model of catalog.models) {
-        if (served.has(model.id)) continue
-        served.add(model.id)
-        profile.servedModels.push(model)
-      }
-    }
-    // An empty inventory is the honest answer for a credential without models,
-    // and recording it stops every selector open from refetching.
-    this.gateway.fetchedAt.set(provider, Date.now())
-  }
-
   /** The configured descriptor for one exact route/model pair within one snapshot. */
   private modelOf(snapshot: PiAiSnapshot, provider: string, model: string): Model<Api> {
     const profile = this.profileOf(snapshot, provider)
@@ -476,7 +367,6 @@ export class PiAiAdapter extends LlmAdapter {
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
         throw error
       }
-      await this.refreshGatewayCatalog(provider, snapshot)
       return snapshot.models.getModels(provider).map(model => ({
         provider,
         id: model.id,
@@ -491,11 +381,8 @@ export class PiAiAdapter extends LlmAdapter {
     model: string,
     _signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
-    return Promise.resolve().then(async () => {
+    return Promise.resolve().then(() => {
       const snapshot = this.current()
-      // A selection can arrive before any selector listed the route: settle the
-      // gateway inventory first, so a model the endpoint enumerated resolves.
-      await this.refreshGatewayCatalog(provider, snapshot)
       return this.modelInfo(snapshot, provider, model)
     })
   }

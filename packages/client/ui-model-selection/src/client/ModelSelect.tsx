@@ -37,7 +37,7 @@ import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconEyeOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
+  IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: the `useMobile` standard prop merge.
@@ -64,24 +64,6 @@ const EFFORT_PANE: DrilledPane = { kind: 'effort' }
 // DeepSeek's own routes accept `off` in requests, but conversations with thinking
 // disabled give poor results, so the seat offers it only as the model's default.
 const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
-
-/**
- * Compact token capacity for a model row: 262144 → "262k", 8192 → "8.2k",
- * 1048576 → "1M". Rows only show the figure the catalog advertises, so the
- * shorthand is read beside a name rather than as a labelled field.
- * @param tokens - declared context window in tokens.
- * @returns the shortest faithful rendering of that capacity.
- */
-function formatContextWindow(tokens: number): string {
-  const unit = tokens >= 1_000_000
-    ? { divisor: 1_000_000, suffix: 'M' }
-    : tokens >= 1_000 ? { divisor: 1_000, suffix: 'k' } : undefined
-  if (unit === undefined) return String(tokens)
-  const scaled = tokens / unit.divisor
-  // Two digits of a small capacity still read as information (8.2k); a large one
-  // reads cleaner rounded (262k rather than 262.1k).
-  return `${Number(scaled.toFixed(scaled >= 10 ? 0 : 1))}${unit.suffix}`
-}
 
 /** One dynamic effort row; undefined means preserve the provider default. */
 interface EffortChoice {
@@ -684,21 +666,6 @@ export function ModelSelect(
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
                             </span>
-                            {/* Only the modalities the catalog discloses; a
-                                route that advertises none renders the name alone. */}
-                            {model.inputModalities?.includes('image') === true && (
-                              <span
-                                className={css.vision}
-                                role="img"
-                                aria-label={t('option.vision')}
-                                title={t('option.vision')}
-                              >
-                                <IconEyeOutlineRegular size={12} />
-                              </span>
-                            )}
-                            {model.contextWindow === undefined ? null : (
-                              <span className={css.modelMeta}>{formatContextWindow(model.contextWindow)}</span>
-                            )}
                             <span className={css.check}>
                               {pending?.provider === group.id && pending.model === model.id
                                 ? <StateDot state="ongoing" />

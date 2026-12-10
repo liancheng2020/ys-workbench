@@ -309,23 +309,6 @@
   white-space: nowrap;
 }
 
-/* Declared capacity, shown beside the name only when the catalog carries one. */
-.modelMeta {
-  flex: none;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Declared image input, shown only by a catalog entry that advertises it. */
-.vision {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  color: var(--dsw-alias-label-secondary);
-}
-
 .badgedName {
   display: inline-flex;
   align-items: center;
