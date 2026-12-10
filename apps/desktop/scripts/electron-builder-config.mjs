@@ -45,8 +45,11 @@ import {
  * 上游用同一条版本号贯穿全部 440 个包（`verify-version-sync` 会校验），改成 0.2.3 就是 440 个文件的
  * 改动，以后合上游必然冲突。所以这里把「发给同事的版本」和「仓库 lockstep 版本」解耦：
  * 只影响打包产物的文件名和安装后的 app.getVersion()，不碰任何 package.json。
+ *
+ * 每发一次新包就 +1：同一版本号的两个包无法从文件名或「关于」页区分，而同事反馈问题时报的正是
+ * 这两个地方。递增也让将来接自动更新时 feed 的版本比较成立（electron-updater 用 semver 比大小）。
  */
-const RELEASE_VERSION = '0.2.3'
+const RELEASE_VERSION = '0.2.4'
 
 /**
  * 本地密钥文件，刻意不进仓库：只存在于构建机（与开发机）的 `apps/desktop/` 下。
