@@ -3,6 +3,9 @@ CLAUDE.local.md
 apps/desktop/.env.windows
 apps/desktop/.env.macos
 apps/desktop/*.p12
+# 预置密钥：只存在于构建机与开发机，仓库里只有读取逻辑
+apps/desktop/seed-secrets.json
+seed-secrets.json
 node_modules/
 lib/
 *.tsbuildinfo

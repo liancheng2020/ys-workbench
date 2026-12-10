@@ -2,7 +2,7 @@ import { readInstallerLocales, renderInstallerStrings } from './installer-locale
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
 import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,6 +47,14 @@ import {
  * 只影响打包产物的文件名和安装后的 app.getVersion()，不碰任何 package.json。
  */
 const RELEASE_VERSION = '0.2.3'
+
+/**
+ * 本地密钥文件，刻意不进仓库：只存在于构建机（与开发机）的 `apps/desktop/` 下。
+ *
+ * 给同事的包必须开箱就能连内网网关，所以值必须随包走；但仓库要能公开，
+ * 所以源码只留读取逻辑。文件缺失时照常打包，只是产物不预置这两项。
+ */
+const seedSecretsPath = fileURLToPath(new URL('../seed-secrets.json', import.meta.url))
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -186,6 +194,8 @@ export function createElectronBuilderConfig(
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
+      // 预置密钥：不进仓库，但装上就要能用，所以随产物复制到 resources 根目录。
+      ...(existsSync(seedSecretsPath) ? [{ from: seedSecretsPath, to: 'seed-secrets.json' }] : []),
     ],
     mac: {
       icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
