@@ -28,6 +28,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
+import { ensureProxyBypass, isolateWorkbenchHome, seedWorkbenchHome } from './workbench-seed.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -72,6 +73,11 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
+
+// Claim this product's own Harness home before anything resolves one: the stock DeepSeek
+// Harness keeps `~/.dsh`, and sharing it would share sessions, sign-in state, and a
+// home-level patch layer that outranks the other app's profile.
+isolateWorkbenchHome()
 
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => { await stopOperationReports() }
@@ -392,6 +398,12 @@ async function main(): Promise<void> {
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
   const paths = resolveDesktopPaths()
+  // Seed the shared Harness home before any Host boots, so the first launch is
+  // already pointed at the intranet gateway and the local knowledge base.
+  ensureProxyBypass()
+  await seedWorkbenchHome().catch((error: unknown) => {
+    console.warn(`desktop seed: ${String(error)}`)
+  })
   const development = !app.isPackaged
   const primaryRuntime = development
     ? developmentPrimaryRuntime()
@@ -1244,7 +1256,7 @@ async function main(): Promise<void> {
   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
     : join(process.resourcesPath, 'icon.png')
   app.setAboutPanelOptions({
-    applicationName: 'DeepSeek Harness',
+    applicationName: 'ys工作台',
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
