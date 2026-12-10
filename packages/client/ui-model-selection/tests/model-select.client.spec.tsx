@@ -211,14 +211,15 @@ describe('ModelSelect catalog badges', () => {
 })
 
 describe('ModelSelect declared context capacity', () => {
-  /** Three routes: two disclose a capacity, one discloses nothing. */
+  /** Four routes: three disclose a capacity of a different order, one discloses nothing. */
   const withCapacity = () => state({
     groups: [{
       id: 'deepseek-official',
       name: 'DeepSeek',
       models: [
-        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 260_000 },
-        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1_000_000 },
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 262_144 },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1_048_576 },
+        { id: 'deepseek-v4-mini', name: 'DeepSeek-V4-Mini', contextWindow: 8_192 },
         { id: 'deepseek-v4-lite', name: 'DeepSeek-V4-Lite' },
       ],
     }],
@@ -230,8 +231,9 @@ describe('ModelSelect declared context capacity', () => {
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    expect(screen.getByText('260k')).toBeTruthy()
+    expect(screen.getByText('262k')).toBeTruthy()
     expect(screen.getByText('1M')).toBeTruthy()
+    expect(screen.getByText('8.2k')).toBeTruthy()
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Lite' }).textContent).toBe('DeepSeek-V4-Lite')
   })
 })

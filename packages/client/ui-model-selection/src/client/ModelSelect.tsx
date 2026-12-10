@@ -66,17 +66,21 @@ const EFFORT_PANE: DrilledPane = { kind: 'effort' }
 const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
 
 /**
- * Compact token capacity for a model row: 260000 → "260k", 1000000 → "1M".
- * Rows only show the figure the catalog advertises, so the shorthand is read
- * beside a name rather than as a labelled field.
+ * Compact token capacity for a model row: 262144 → "262k", 8192 → "8.2k",
+ * 1048576 → "1M". Rows only show the figure the catalog advertises, so the
+ * shorthand is read beside a name rather than as a labelled field.
  * @param tokens - declared context window in tokens.
  * @returns the shortest faithful rendering of that capacity.
  */
 function formatContextWindow(tokens: number): string {
-  const scaled = (divisor: number): number => Number((tokens / divisor).toFixed(tokens % divisor === 0 ? 0 : 1))
-  if (tokens >= 1_000_000) return `${scaled(1_000_000)}M`
-  if (tokens >= 1_000) return `${scaled(1_000)}k`
-  return String(tokens)
+  const unit = tokens >= 1_000_000
+    ? { divisor: 1_000_000, suffix: 'M' }
+    : tokens >= 1_000 ? { divisor: 1_000, suffix: 'k' } : undefined
+  if (unit === undefined) return String(tokens)
+  const scaled = tokens / unit.divisor
+  // Two digits of a small capacity still read as information (8.2k); a large one
+  // reads cleaner rounded (262k rather than 262.1k).
+  return `${Number(scaled.toFixed(scaled >= 10 ? 0 : 1))}${unit.suffix}`
 }
 
 /** One dynamic effort row; undefined means preserve the provider default. */
