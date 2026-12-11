@@ -222,6 +222,15 @@ export async function readAvailableModels(request: GatewayRequest): Promise<read
 export async function readGatewayInventory(request: GatewayRequest): Promise<GatewayInventory> {
   const names = await readAvailableModels(request)
   const described = await readEndpoint('/model_group/info', request)
+  if (described === undefined) {
+    // A gateway that does not describe its groups at all is a gateway this
+    // read cannot judge, not one that reported nothing usable: the caller must
+    // treat it as a failed read and keep what it already serves.
+    throw new LlmError(
+      `${request.baseURL} does not report /model_group/info; the gateway cannot describe this credential's models`,
+      'DISCOVERY_FAILED',
+    )
+  }
   const groups = new Map<string, Record<string, unknown>>()
   for (const group of recordsOf(described)) {
     const name = label(group['model_group'])

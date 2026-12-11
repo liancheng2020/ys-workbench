@@ -97,3 +97,13 @@ describe('readAvailableModels', () => {
       .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
   })
 })
+
+describe('readGatewayInventory without a group report', () => {
+  it('refuses rather than reporting every model as unusable', async () => {
+    // A gateway that answers nothing at /model_group/info has not said its
+    // models are unusable; the caller must keep serving what it already read.
+    vi.stubGlobal('fetch', gatewayFetch({ '/model/info': { body: LISTED } }))
+    await expect(readGatewayInventory({ baseURL: 'http://gateway:4000/v1' }))
+      .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
+  })
+})

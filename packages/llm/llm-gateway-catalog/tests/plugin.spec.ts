@@ -13,16 +13,24 @@ function gatewayFetch(): typeof fetch {
 }
 
 /** A context recording what the plugin registered, with the seams it injects faked. */
-function fakeContext() {
+function fakeContext(defaultModel?: { provider: string; model: string }) {
   const registered: { providers: string[]; adapter: unknown }[] = []
   const directory: unknown[] = []
   const configured: unknown[] = []
+  const saved: { provider: string; model: string }[] = []
   const ctx = {
     fiber: { entry: { options: { id: 'gateway-catalog' } } },
     logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
-    get: (name: string) => name === 'credentials'
-      ? { resolve: (_ref: string) => Promise.resolve({ value: 'key', source: 'file' }) }
-      : undefined,
+    get: (name: string) => {
+      if (name === 'credentials') return { resolve: (_ref: string) => Promise.resolve({ value: 'key', source: 'file' }) }
+      if (name === 'agentDefaultModel' && defaultModel !== undefined) {
+        return {
+          currentSelection: () => defaultModel,
+          saveSelection: (next: { provider: string; model: string }) => { saved.push(next); return Promise.resolve() },
+        }
+      }
+      return undefined
+    },
     inject: (names: string[], run: (child: unknown) => void) => {
       if (!names.includes('settings')) return
       run({
@@ -42,7 +50,7 @@ function fakeContext() {
       },
     },
   }
-  return { ctx, registered, directory, configured }
+  return { ctx, registered, directory, configured, saved }
 }
 
 /** One tick of the event loop, enough for the plugin's first read to settle. */
@@ -59,12 +67,13 @@ describe('gateway-catalog plugin', () => {
 
     apply(ctx as never, Config({
       provider: 'qwen-intranet',
-      displayName: '内网 Qwen',
+      displayName: '内网网关',
       baseURL: 'http://gateway:4000/v1',
       apiKeyEnv: 'QWEN_API_KEY',
       api: 'openai-completions',
       pollIntervalMs: 5000,
       activeWindowMs: 30_000,
+      fullRefreshMs: 60_000,
       requestTimeoutMs: 10_000,
     }))
     await settle()
@@ -80,7 +89,7 @@ describe('gateway-catalog plugin', () => {
     // the sign-in welcome page, whatever the adapter can serve.
     expect(directory).toEqual([{
       provider: 'qwen-intranet',
-      displayName: '内网 Qwen',
+      displayName: '内网网关',
       settingsNs: 'gateway-catalog',
       settingsPath: [],
       declared: true,
@@ -88,5 +97,79 @@ describe('gateway-catalog plugin', () => {
     // The directory's settingsPath resolves against this namespace, which is
     // where `apiKeyEnv` must remain visible.
     expect(configured).toEqual([{ auto: false }])
+  })
+
+  it('moves a default selection off a model the gateway no longer serves', async () => {
+    vi.stubGlobal('fetch', gatewayFetch())
+    const { ctx, saved } = fakeContext({ provider: 'qwen-intranet', model: 'retired-pc' })
+
+    apply(ctx as never, Config({
+      provider: 'qwen-intranet',
+      displayName: '内网网关',
+      baseURL: 'http://gateway:4000/v1',
+      apiKeyEnv: 'QWEN_API_KEY',
+      api: 'openai-completions',
+      pollIntervalMs: 5000,
+      activeWindowMs: 30_000,
+      fullRefreshMs: 60_000,
+      requestTimeoutMs: 10_000,
+    }))
+    await settle()
+
+    // A new Session would otherwise start on a route that cannot answer.
+    expect(saved).toEqual([{ provider: 'qwen-intranet', model: 'pc3' }])
+  })
+
+  it('leaves a default selection that the gateway still serves alone', async () => {
+    vi.stubGlobal('fetch', gatewayFetch())
+    const { ctx, saved } = fakeContext({ provider: 'qwen-intranet', model: 'pc3' })
+
+    apply(ctx as never, Config({
+      provider: 'qwen-intranet',
+      displayName: '内网网关',
+      baseURL: 'http://gateway:4000/v1',
+      apiKeyEnv: 'QWEN_API_KEY',
+      api: 'openai-completions',
+      pollIntervalMs: 5000,
+      activeWindowMs: 30_000,
+      fullRefreshMs: 60_000,
+      requestTimeoutMs: 10_000,
+    }))
+    await settle()
+
+    expect(saved).toEqual([])
+  })
+
+  it('serves nothing when the gateway reports no model this build can size', async () => {
+    // A gateway that lists a model and describes it without capacities has
+    // answered; serving a previous list instead would keep offering models
+    // the gateway no longer has.
+    vi.stubGlobal('fetch', (async (input: string | URL) => {
+      const path = new URL(String(input)).pathname
+      const body = path === '/model/info'
+        ? { data: [{ model_name: 'pc3' }] }
+        : { data: [{ model_group: 'pc3', mode: 'chat', max_input_tokens: null, max_output_tokens: null }] }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch)
+    const { ctx, registered, saved } = fakeContext({ provider: 'qwen-intranet', model: 'pc3' })
+
+    apply(ctx as never, Config({
+      provider: 'qwen-intranet',
+      displayName: '内网网关',
+      baseURL: 'http://gateway:4000/v1',
+      apiKeyEnv: 'QWEN_API_KEY',
+      api: 'openai-completions',
+      pollIntervalMs: 5000,
+      activeWindowMs: 30_000,
+      fullRefreshMs: 60_000,
+      requestTimeoutMs: 10_000,
+    }))
+    await settle()
+
+    const listed = await (registered[0]?.adapter as { listModels: (p: string) => Promise<{ id: string }[]> })
+      .listModels('qwen-intranet')
+    expect(listed).toEqual([])
+    expect(saved).toEqual([])
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('reported no usable model'))
   })
 })

@@ -15,6 +15,9 @@
       "path": "../../llm/llm-pi-ai"
     },
     {
+      "path": "../../core/agent-default-model"
+    },
+    {
       "path": "../../credentials/credentials"
     },
     {

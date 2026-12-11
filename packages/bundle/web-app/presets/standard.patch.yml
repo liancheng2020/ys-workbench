@@ -75,6 +75,17 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  # The stock 65536-token headroom is larger than the context
+                  # window of a small model, and the pressure budget is the
+                  # window minus the reserved completion tokens minus this
+                  # headroom. Any route whose window is at or below 65536
+                  # therefore fails before its first request with "leaving no
+                  # pressure budget", and a model switch fails the same way.
+                  # 2048 keeps a usable budget down to a 4096-token window and
+                  # stays within the smallest output ceiling a gateway declares;
+                  # `maxTokens` (the summarization cap) inherits it.
+                  headroomTokens: 2048
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

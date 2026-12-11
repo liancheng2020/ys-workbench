@@ -35,7 +35,7 @@ const BYPASS_HOSTS: readonly string[] = [GATEWAY.split(':')[0] as string, '127.0
 /** Provider, agent preset, and MCP wiring appended to the home patch layer. */
 const HOME_PATCH = `
 # 本节由 ys工作台 在每次启动时按当前版本重写，改动会被覆盖。
-# 内网 Qwen 网关（OpenAI Chat Completions 兼容）。密钥见 \$DSH_HOME/.env。
+# 内网网关（OpenAI Chat Completions 兼容）。密钥见 \$DSH_HOME/.env。
 # 模型清单完全以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出各自
 # 的上下文长度、输出上限、模态与思考档位。这里不写死任何模型，网关增删模型无需改配置；
 # 网关未声明容量的模型会被跳过，不会按猜测值出现。选择器打开后 5 秒检查一次变更。
@@ -47,7 +47,7 @@ const HOME_PATCH = `
       name: "@deepseek-ai/dsh-llm-gateway-catalog"
       config:
         provider: qwen-intranet
-        displayName: 内网 Qwen
+        displayName: 内网网关
         apiKeyEnv: QWEN_API_KEY
         api: openai-completions
         baseURL: http://${GATEWAY}/v1
@@ -78,9 +78,10 @@ const HOME_PATCH = `
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
     provider: qwen-intranet
-    # 只定"新会话默认选谁"，不是模型清单：网关 /model/info 给这个 KEY 的模型名是
-    # H3-PC / 展厅2-PC / J5-PC，这里用网关自己的名字，改名时同步改这一行。
-    model: J5-PC
+    # 只定"新会话默认选谁"，不是模型清单：名字必须是网关 /model/info 里当前存在的
+    # 那个。这里写网关清单的第一个模型；网关改名或下线后，gateway-catalog 插件读到
+    # 新清单时会把默认选择改到仍然存在的模型上，不需要改这一行。
+    model: bailian-deepseek
 
 # 关闭智能体团队协作：宿主服务、工具、界面必须一起关。只关界面则 /team 仍可用；
 # 只关宿主服务则 tool-agent-team 注入失败，启动会直接报错。

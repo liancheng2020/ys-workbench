@@ -24,6 +24,8 @@ import type { Context } from '@deepseek-ai/cordis'
 // Type-only imports that augment Context with the settings service and Fiber with its entry.
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+// Type-only: makes the deployment's default selection readable through `ctx.get`.
+import type {} from '@deepseek-ai/dsh-agent-default-model'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef, normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
@@ -54,6 +56,12 @@ export interface Config {
   pollIntervalMs: number
   /** How long after the last read the watcher keeps polling. */
   activeWindowMs: number
+  /**
+   * How often the full report is re-read even when the name list is unchanged.
+   * A gateway can resize a model, add a modality, or declare thinking levels
+   * without renaming anything, and the cheap name check cannot see that.
+   */
+  fullRefreshMs: number
   /** Ceiling on one inventory read; a hung endpoint must not hold a selector open. */
   requestTimeoutMs: number
 }
@@ -67,6 +75,7 @@ export const Config: z<Config> = z.object({
   headers: z.dict(z.string()),
   pollIntervalMs: z.number().default(5000),
   activeWindowMs: z.number().default(30_000),
+  fullRefreshMs: z.number().default(60_000),
   requestTimeoutMs: z.number().default(10_000),
 })
 
@@ -125,6 +134,7 @@ export function apply(ctx: Context, config: Config): void {
   let adapter: PiAiAdapter | undefined
   let served: readonly string[] = []
   let lastRead = 0
+  let lastFullRead = 0
   let stopped = false
 
   const request = async (signal: AbortSignal): Promise<GatewayRequest> => {
@@ -138,6 +148,34 @@ export function apply(ctx: Context, config: Config): void {
     return apiKey === undefined ? base : { ...base, apiKey }
   }
 
+  /**
+   * Keep the deployment's default selection on a model the gateway still serves.
+   *
+   * A default names one model in the gateway's own spelling, and the gateway
+   * may rename or withdraw it. Every Session created afterwards would then
+   * start on a route that cannot answer. The first served model is the
+   * gateway's own choice of what this credential may use.
+   */
+  const alignDefaultModel = async (): Promise<void> => {
+    const defaults = ctx.get('agentDefaultModel')
+    if (defaults === undefined || served.length === 0) return
+    const current = defaults.currentSelection()
+    if (current.provider !== provider || served.includes(current.model)) return
+    const model = served[0] as string
+    try {
+      await defaults.saveSelection({ provider, model })
+      ctx.logger.warn(
+        `llm-gateway-catalog: default model "${current.model}" is no longer served by "${provider}";`
+        + ` the default is now "${model}"`,
+      )
+    } catch (error: unknown) {
+      ctx.logger.warn(
+        `llm-gateway-catalog: could not move the default model off "${current.model}":`
+        + ` ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
   /** Read the gateway and swap the served models when they changed. */
   const refresh = async (): Promise<void> => {
     if (stopped) return
@@ -146,13 +184,26 @@ export function apply(ctx: Context, config: Config): void {
       const base = await request(signal)
       const names = await readAvailableModels(base)
       // The cheap check: an unchanged name list means the expensive report
-      // would say what the route already serves.
-      if (adapter !== undefined && sameModels(names, served)) return
+      // would say what the route already serves — until a full read is due,
+      // because a capacity, a modality, or a thinking level can change under
+      // a name the gateway kept.
+      const fullReadDue = Date.now() - lastFullRead >= config.fullRefreshMs
+      if (adapter !== undefined && !fullReadDue && sameModels(names, served)) return
       const inventory = await readGatewayInventory(base)
+      lastFullRead = Date.now()
+      const skipped = inventory.skipped.map(skip => `${skip.id} (${skip.reason})`).join(', ')
       if (inventory.models.length === 0) {
-        // An empty list cannot form a route, and dropping the previous one
-        // would take the composer's models away over a gateway hiccup.
-        ctx.logger.warn(`llm-gateway-catalog: "${provider}" reported no usable models; keeping the current list`)
+        // An empty list is the gateway's answer, not a hiccup. Keeping the
+        // previous one would keep offering models the gateway no longer has,
+        // and selecting one of those fails at the first request instead of
+        // here, with nothing naming the gateway as the cause. The route
+        // therefore serves nothing until a later read finds a usable model.
+        // (`buildProfiles` is not asked to build an empty route: pi-ai reads
+        // an empty model list as "serve the installed catalog", which is not
+        // what an empty gateway report means.)
+        adapter = undefined
+        served = []
+        ctx.logger.warn(`llm-gateway-catalog: "${provider}" reported no usable model; skipped: ${skipped}`)
         return
       }
       const profiles = buildProfiles({
@@ -168,10 +219,12 @@ export function apply(ctx: Context, config: Config): void {
       adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey, auth })
       served = inventory.models.map(model => model.id)
       if (inventory.skipped.length > 0) {
-        ctx.logger.debug(`llm-gateway-catalog: "${provider}" skipped ${inventory.skipped.length} model(s):`
-          + ` ${inventory.skipped.map(skip => `${skip.id} (${skip.reason})`).join(', ')}`)
+        ctx.logger.debug(`llm-gateway-catalog: "${provider}" skipped ${inventory.skipped.length} model(s): ${skipped}`)
       }
+      await alignDefaultModel()
     } catch (error: unknown) {
+      // A failed read says nothing about the gateway's models, so the route
+      // keeps serving what it last read.
       ctx.logger.warn(`llm-gateway-catalog: reading "${provider}" failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }

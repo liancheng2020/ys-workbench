@@ -49,8 +49,8 @@ export class GatewayCatalogAdapter extends LlmAdapter {
     const inner = this.options.current()
     if (inner === undefined) {
       throw new LlmError(
-        `gateway route "${this.options.provider}" has not loaded its models yet; the gateway did not answer`
-        + ' /model/info',
+        `gateway route "${this.options.provider}" serves no model right now; the gateway has not answered`
+        + ' /model/info yet, or its last answer listed no model this build can size',
         'NO_ADAPTER',
       )
     }
