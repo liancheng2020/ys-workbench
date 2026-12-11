@@ -39,14 +39,18 @@ const HOME_PATCH = `
 # 模型清单完全以网关为准：/model/info 给出这个 KEY 可用的模型，/model_group/info 给出各自
 # 的上下文长度、输出上限、模态与思考档位。这里不写死任何模型，网关增删模型无需改配置；
 # 网关未声明容量的模型会被跳过，不会按猜测值出现。选择器打开后 5 秒检查一次变更。
-- id: gateway-catalog
-  name: "@deepseek-ai/dsh-llm-gateway-catalog"
-  config:
-    provider: qwen-intranet
-    displayName: 内网 Qwen
-    apiKeyEnv: QWEN_API_KEY
-    api: openai-completions
-    baseURL: http://${GATEWAY}/v1
+# 新插件只能通过 insert 追加：顶层的裸条目是"覆盖某个已存在的行"，id 找不到就会报
+# entry not found，插件不会被装载。bundle 里已有的行（MCP、预设、默认模型等）仍然
+# 按 id 覆盖即可。
+- insert:
+    - id: gateway-catalog
+      name: "@deepseek-ai/dsh-llm-gateway-catalog"
+      config:
+        provider: qwen-intranet
+        displayName: 内网 Qwen
+        apiKeyEnv: QWEN_API_KEY
+        api: openai-completions
+        baseURL: http://${GATEWAY}/v1
 
 # 内网 WeKnora 知识库 MCP（线上服务 192.168.110.228:8090）。端点只暴露只读工具：
 # 列出知识库 / 语义检索 / 列出文档 / 阅读文档 / Wiki 搜索与阅读。token 见 \$DSH_HOME/.env。
