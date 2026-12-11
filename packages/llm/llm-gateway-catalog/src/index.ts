@@ -217,6 +217,18 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // The first read happens without waiting for a selector, so the route is
-  // ready by the time one opens.
-  void refresh()
+  // ready by the time one opens — and it retries with backoff until the route
+  // actually serves something. A gateway that answers with nothing usable (a
+  // model being re-provisioned, a credential not readable yet) must not leave
+  // the route empty until someone opens the selector: with no model the
+  // selector is exactly what the user cannot reach.
+  const RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 40_000, 60_000]
+  const retryUntilServed = (attempt = 0): void => {
+    if (stopped || served.length > 0 || attempt >= RETRY_DELAYS_MS.length) return
+    setTimeout(() => {
+      if (stopped || served.length > 0) return
+      void refresh().then(() => retryUntilServed(attempt + 1))
+    }, RETRY_DELAYS_MS[attempt])
+  }
+  void refresh().then(() => retryUntilServed())
 }

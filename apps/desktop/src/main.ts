@@ -28,7 +28,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
-import { ensureProxyBypass, isolateWorkbenchHome, seedWorkbenchHome } from './workbench-seed.ts'
+import { ensureProxyBypass, isolateWorkbenchHome, seedWorkbenchHome, shipsGatewayCredential } from './workbench-seed.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -1574,7 +1574,10 @@ async function main(): Promise<void> {
     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
     windowsLanguage = locale.id
     refreshApplicationMenu()
-    if (!enteredWorkspace && needsWelcome({ loggedIn: state.loggedIn, hasApiKey: state.hasApiKey })) {
+    // An internal build ships its own gateway route and key, so the account and
+    // API-key welcome has nothing to collect: open the workspace directly.
+    const seeded = await shipsGatewayCredential().catch(() => false)
+    if (!enteredWorkspace && !seeded && needsWelcome({ loggedIn: state.loggedIn, hasApiKey: state.hasApiKey })) {
       // A later login must retain its own activation policy instead of replaying startup focus.
       raiseAfterUpdate = false
       await showWelcome()

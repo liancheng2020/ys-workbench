@@ -298,6 +298,21 @@ export function isolateWorkbenchHome(): string {
 }
 
 /**
+ * Whether this installation ships its own gateway credential.
+ *
+ * The welcome screen exists to collect a DeepSeek account or an API key. An
+ * internal build already carries both the route and the key, so asking the user
+ * to sign in is wrong — and the desktop's "is anything configured" probe only
+ * knows about the providers its own settings surface declares, which is not how
+ * this build is wired. Where the secret is shipped, the workspace opens directly.
+ * @returns `true` when the packaged secrets file supplies a gateway key.
+ */
+export async function shipsGatewayCredential(): Promise<boolean> {
+  const secrets = await readSeedSecrets()
+  return (secrets.QWEN_API_KEY ?? '').length > 0
+}
+
+/**
  * Seed the Harness home so a fresh installation is usable without configuration.
  *
  * Failures are the caller's to log: a read-only or relocated home must not stop
