@@ -59,3 +59,9 @@ native/system/test/bin/
 # Node heap snapshots and fatal-error reports that the source launchers write to the repository root.
 /Heap.*.heapsnapshot
 /report.*.json
+
+# desktop 测试每跑一次就在 tests 下留一批临时目录（证书、签名中间产物、缓存 blob），不进版本库。
+apps/desktop/tests/cache-test-*
+apps/desktop/tests/stage-test-*
+# 改品牌图时留下的本地备份。
+*.dsh-bak
