@@ -10,8 +10,11 @@
  * a configuration edit or a restart.
  *
  * Reads are cheap and conditional: a periodic check fetches only the name list
- * and stops there unless the set actually changed, and it runs only while a
- * surface has read the route recently. Nothing polls an idle desktop.
+ * and stops there unless the set actually changed. It runs at the fast rate
+ * while a surface is reading the route, and at the slow rate otherwise, so an
+ * added model is already in a selector's catalog the next time it opens rather
+ * than only after a restart. Every swap is announced as `llm/models-updated`,
+ * which is what makes a selector holding one cached catalog reload.
  *
  * A model the gateway reports without capacities is left out rather than sized
  * by a guess: pi-ai requires a context window and an output ceiling, and an
@@ -34,7 +37,7 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { authContextFrom, credentialStoreFrom, PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { readAvailableModels, readGatewayInventory } from './inventory.ts'
-import type { GatewayRequest } from './inventory.ts'
+import type { GatewayModel, GatewayRequest } from './inventory.ts'
 import { buildProfiles } from './profiles.ts'
 import { GatewayCatalogAdapter } from './wrapper.ts'
 
@@ -54,12 +57,13 @@ export interface Config {
   headers?: Record<string, string>
   /** How often the watcher looks at the gateway while a surface is reading this route. */
   pollIntervalMs: number
-  /** How long after the last read the watcher keeps polling. */
+  /** How long after the last read the watcher keeps the fast rate instead of the slow one. */
   activeWindowMs: number
   /**
-   * How often the full report is re-read even when the name list is unchanged.
-   * A gateway can resize a model, add a modality, or declare thinking levels
-   * without renaming anything, and the cheap name check cannot see that.
+   * The slow rate: how often an idle route still checks, and how often the full
+   * report is re-read even when the name list is unchanged. A gateway can
+   * resize a model, add a modality, or declare thinking levels without renaming
+   * anything, and the cheap name check cannot see that.
    */
   fullRefreshMs: number
   /** Ceiling on one inventory read; a hung endpoint must not hold a selector open. */
@@ -86,6 +90,22 @@ export const inject = ['llm']
 /** Whether two name lists describe the same set, ignoring order. */
 function sameModels(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every(id => right.includes(id))
+}
+
+/**
+ * Everything a selector can see about one inventory, as one comparable string.
+ *
+ * Names alone are not enough: a gateway can resize a model, add a modality, or
+ * declare thinking levels under a name it kept, and a listener told nothing
+ * would keep showing the stale description.
+ * @param models - the models one read produced.
+ * @returns a signature that changes exactly when the served catalog does.
+ */
+function fingerprint(models: readonly GatewayModel[]): string {
+  return models
+    .map(model => [model.id, model.contextWindow, model.maxTokens, model.input.join('+'),
+      model.reasoningEfforts?.join(',') ?? ''].join('\u0000'))
+    .join('\u0001')
 }
 
 /**
@@ -133,8 +153,11 @@ export function apply(ctx: Context, config: Config): void {
   const auth = { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) }
   let adapter: PiAiAdapter | undefined
   let served: readonly string[] = []
+  /** Signature of the catalog last announced, so a swap speaks exactly once. */
+  let servedPrint = ''
   let lastRead = 0
   let lastFullRead = 0
+  let lastAttempt = 0
   let stopped = false
 
   const request = async (signal: AbortSignal): Promise<GatewayRequest> => {
@@ -176,9 +199,25 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  /**
+   * Tell every selector that this route's models changed.
+   *
+   * A selector keeps one catalog per Host generation and only reloads when
+   * `llm/models-updated` names its provider — the event the bundled DeepSeek
+   * route publishes for the same reason. A swap announced to nobody stays
+   * invisible until the app restarts.
+   * @param next - signature of the catalog about to be served.
+   */
+  const announce = (next: string): void => {
+    if (next === servedPrint) return
+    servedPrint = next
+    ctx.emit('llm/models-updated', provider)
+  }
+
   /** Read the gateway and swap the served models when they changed. */
   const refresh = async (): Promise<void> => {
     if (stopped) return
+    lastAttempt = Date.now()
     const signal = AbortSignal.timeout(config.requestTimeoutMs)
     try {
       const base = await request(signal)
@@ -192,6 +231,7 @@ export function apply(ctx: Context, config: Config): void {
       const inventory = await readGatewayInventory(base)
       lastFullRead = Date.now()
       const skipped = inventory.skipped.map(skip => `${skip.id} (${skip.reason})`).join(', ')
+      const announced = fingerprint(inventory.models)
       if (inventory.models.length === 0) {
         // An empty list is the gateway's answer, not a hiccup. Keeping the
         // previous one would keep offering models the gateway no longer has,
@@ -204,6 +244,7 @@ export function apply(ctx: Context, config: Config): void {
         adapter = undefined
         served = []
         ctx.logger.warn(`llm-gateway-catalog: "${provider}" reported no usable model; skipped: ${skipped}`)
+        announce(announced)
         return
       }
       const profiles = buildProfiles({
@@ -221,6 +262,7 @@ export function apply(ctx: Context, config: Config): void {
       if (inventory.skipped.length > 0) {
         ctx.logger.debug(`llm-gateway-catalog: "${provider}" skipped ${inventory.skipped.length} model(s): ${skipped}`)
       }
+      announce(announced)
       await alignDefaultModel()
     } catch (error: unknown) {
       // A failed read says nothing about the gateway's models, so the route
@@ -258,9 +300,12 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => {
     const timer = setInterval(() => {
-      // Only a surface that recently read this route keeps the watcher awake;
-      // an idle desktop asks the gateway nothing.
-      if (Date.now() - lastRead > config.activeWindowMs) return
+      const idle = Date.now() - lastRead > config.activeWindowMs
+      // A surface that recently read this route keeps the fast rate. An idle
+      // desktop still checks, just at the slow one: a model the gateway added
+      // while nobody was looking is then already in the catalog the next time
+      // a selector opens, instead of appearing only after a restart.
+      if (idle && Date.now() - lastAttempt < config.fullRefreshMs) return
       void refresh()
     }, config.pollIntervalMs)
     return () => {

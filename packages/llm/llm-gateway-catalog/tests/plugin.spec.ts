@@ -18,9 +18,11 @@ function fakeContext(defaultModel?: { provider: string; model: string }) {
   const directory: unknown[] = []
   const configured: unknown[] = []
   const saved: { provider: string; model: string }[] = []
+  const emitted: [string, ...unknown[]][] = []
   const ctx = {
     fiber: { entry: { options: { id: 'gateway-catalog' } } },
     logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
+    emit: (event: string, ...args: unknown[]) => { emitted.push([event, ...args]) },
     get: (name: string) => {
       if (name === 'credentials') return { resolve: (_ref: string) => Promise.resolve({ value: 'key', source: 'file' }) }
       if (name === 'agentDefaultModel' && defaultModel !== undefined) {
@@ -50,7 +52,7 @@ function fakeContext(defaultModel?: { provider: string; model: string }) {
       },
     },
   }
-  return { ctx, registered, directory, configured, saved }
+  return { ctx, registered, directory, configured, saved, emitted }
 }
 
 /** One tick of the event loop, enough for the plugin's first read to settle. */
@@ -97,6 +99,28 @@ describe('gateway-catalog plugin', () => {
     // The directory's settingsPath resolves against this namespace, which is
     // where `apiKeyEnv` must remain visible.
     expect(configured).toEqual([{ auto: false }])
+  })
+
+  it('announces the served catalog so a selector holding a cached one reloads', async () => {
+    vi.stubGlobal('fetch', gatewayFetch())
+    const { ctx, emitted } = fakeContext()
+
+    apply(ctx as never, Config({
+      provider: 'qwen-intranet',
+      displayName: '内网网关',
+      baseURL: 'http://gateway:4000/v1',
+      apiKeyEnv: 'QWEN_API_KEY',
+      api: 'openai-completions',
+      pollIntervalMs: 5000,
+      activeWindowMs: 30_000,
+      fullRefreshMs: 60_000,
+      requestTimeoutMs: 10_000,
+    }))
+    await settle()
+
+    // Without this event the client keeps the catalog it loaded at startup
+    // and never asks again, whatever the route now serves.
+    expect(emitted).toEqual([['llm/models-updated', 'qwen-intranet']])
   })
 
   it('moves a default selection off a model the gateway no longer serves', async () => {
