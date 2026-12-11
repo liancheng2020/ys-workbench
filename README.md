@@ -6,6 +6,30 @@ DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek 
 
 It is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512).
 
+## ys工作台 — internal distribution
+
+This fork ships the harness as an internal Windows desktop build for one intranet: the model gateway and the knowledge-base MCP are already configured, and the app opens straight into the workspace. The detailed notes are in [README.zh.md](README.zh.md); the short version:
+
+| Area | Change |
+|---|---|
+| Branding | `ys工作台` name, icons, installer art, `ys-workbench-<version>-win-x64-internal.exe` |
+| `apps/desktop` | product name, standalone release version, credential injection, first-run seed, no account welcome when a gateway key ships |
+| `packages/llm/llm-gateway-catalog` | new plugin: models come from the gateway, re-read every 5s while a selector is open, sized models only |
+| `packages/llm/llm-pi-ai` | three value exports, so a sibling adapter can reuse its profile resolver |
+| `ui-model-selection`, `settings-controller` | untouched — the selector is upstream's |
+
+```sh
+pnpm i
+pnpm --filter @deepseek-ai/dsh-desktop run package:win:x64:unsigned   # Node 22+, .NET SDK 10, PowerShell 7
+```
+
+Sync upstream by rebasing onto a tag, never by merging:
+
+```sh
+git fetch upstream --tags
+git rebase --onto dsh-v0.2.x ys-base ys-workbench
+```
+
 Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
 
 ## Developer preview
