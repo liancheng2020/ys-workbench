@@ -10,8 +10,8 @@
  */
 
 import type { Model } from '@earendil-works/pi-ai'
-import type { PiAiCompatProfile, PiAiProviderProfile, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai/src/config.ts'
-import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai/src/config.ts'
+import type { PiAiCompatProfile, PiAiProviderProfile, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { GatewayModel } from './inventory.ts'
 
 /**

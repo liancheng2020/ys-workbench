@@ -103,7 +103,13 @@ import type { PiAiRequestHeaderContext } from './types.ts'
 export { PiAiAdapter } from './adapter.ts'
 export type { PiAiAdapterOptions } from './adapter.ts'
 export type { PiAiRequestHeaderContext } from './types.ts'
-export { Config } from './config.ts'
+export { Config, resolveProfiles } from './config.ts'
+// Adapter-family helpers another pi-ai-backed route needs: the credential store
+// and auth context the adapter expects, and the profile resolver that turns a
+// route into resolved profiles. Exported by value so a sibling adapter imports
+// them from this package's entry rather than from its TypeScript sources — a
+// packaged runtime refuses to strip types under node_modules.
+export { authContextFrom, credentialStoreFrom } from './auth.ts'
 export type {
   Options,
   PiAiCompatProfile,
